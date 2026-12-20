@@ -339,6 +339,37 @@ tool, and not against silicon.
 
 MIT.
 
+## An accelerator for the recursive part: `datalog_fpga/`
+
+The same verifier-first habit, pointed at a different workload. Recursive Datalog
+(`path(x,y) :- path(x,z), arc(z,y)`, to a fixpoint) is a join repeated until it
+stops growing, and the join is the easy half. The half that decides the speed is
+the partition: which SRAM bank of the relation goes to which worker lane, because
+that fixes both the load balance and how much of a lane's work touches data it
+does not own.
+
+[datalog_fpga/](datalog_fpga/) carries that all the way down and stops where it
+runs out of evidence:
+
+    datalog.py             semi-naive reference engine -- the oracle
+    gen_topology.py        program -> column widths, banks, three bank->lane maps
+    datalog_accel.c        software model: same fixpoint, same partition, and it
+                           COUNTS the cycles each policy costs
+    src/*.v                one worker lane, W lanes + arbiter, a pure Verilog
+                           round model to check them against
+    that testbench         three policies vs the model, 0 duplicates, plus a
+                           mutant that silences a policy and must FAIL
+
+Measured on this host: the model's closure equals the naive O(n^3) closure on all
+five graphs for all three policies; the RTL stream equals the Verilog model
+exactly; and the cost table says the honest thing -- with a free bank switch,
+round-robin wins 4 shapes of 5, and from a 2-cycle switch onward contiguous
+blocks win everywhere, so the right partition is a property of the memory system
+and not of the algorithm. `POL` is a synthesis parameter for exactly that reason.
+
+No FPGA synthesis number is claimed: there is no FPGA on this host, and a number
+nobody ran would be the thing this repo is against.
+
 ## Related work by the same author
 
 The same claim -- *a number is meaningless until it is shown to survive its own verification* -- is made and measured in other domains:
