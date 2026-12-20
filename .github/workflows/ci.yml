@@ -42,11 +42,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: install cc and iverilog
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential iverilog
-      - name: six gates
+      - name: install cc, iverilog, yosys
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential iverilog yosys
+      - name: eight gates
         run: python datalog_fpga/run_checks.py --verbose
       - name: the RTL test can fail
         run: |
           iverilog -g2012 -o /tmp/tb datalog_fpga/tb/tb_dl_round.v datalog_fpga/src/*.v
           vvp /tmp/tb +mutant | grep -q "as required"
+      - name: the dedup stress run must actually leak
+        run: |
+          iverilog -g2012 -o /tmp/tbd datalog_fpga/tb/tb_dl_dedup.v datalog_fpga/src/dl_dedup.v
+          vvp /tmp/tbd | grep -q "by eviction"

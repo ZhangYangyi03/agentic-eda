@@ -53,6 +53,21 @@ class TestTopology(unittest.TestCase):
         self.assertNotEqual(asg["up"], asg["chunk"])
         self.assertNotEqual(asg["down"], asg["chunk"])
 
+    def test_cost_map_balances_a_skewed_workload(self):
+        # 8 banks, 2 workers, one bank ten times the cost of the others: the LPT
+        # schedule must give the expensive bank its own worker, which is the
+        # whole reason it exists and the thing a static map cannot do
+        cost = [10] + [1] * 7
+        asg = gen_topology.assignments(8, 2, cost=cost)
+        self.assertEqual(asg["cost"][0], 0)
+        self.assertEqual(sum(1 for w in asg["cost"] if w == 1), 7)
+
+    def test_cost_map_covers_every_bank(self):
+        txt = open(os.path.join(ROOT, "datalog_fpga", "tests", "tc.dl")).read()
+        cost = gen_topology.row_costs(txt, self.rows)
+        asg = gen_topology.assignments(self.rows, 4, cost=cost)
+        self.assertEqual(sorted(set(asg["cost"])), [0, 1, 2, 3])
+
     def test_header_on_disk_matches_generator(self):
         import tempfile
         on_disk = os.path.join(ROOT, "datalog_fpga", "src", "datalog_topology.h")

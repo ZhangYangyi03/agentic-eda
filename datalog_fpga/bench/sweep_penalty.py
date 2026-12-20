@@ -36,7 +36,7 @@ def parse(out):
     d = {}
     for line in out.splitlines():
         p = line.split()
-        if len(p) == 4 and p[0] in ("up", "down", "chunk"):
+        if len(p) == 4 and p[0] in ("up", "down", "chunk", "lpt"):
             d[p[0]] = int(p[2])
     return d
 
@@ -62,16 +62,16 @@ def main():
                                    timeout=600)
                 rows[(pen, g)] = parse(t.stdout)
 
-    pol = ["up", "down", "chunk"]
-    print("%-8s %-12s %8s %8s %8s %6s" % ("penalty", "graph", *pol, "best"))
+    pol = ["up", "down", "chunk", "lpt"]
+    print("%-8s %-12s %8s %8s %8s %6s %6s" % ("penalty", "graph", *pol, "best"))
     for pen in PENALTIES:
         for g in GRAPHS:
             v = rows.get((pen, g))
             if not v:
                 continue
             best = min(v, key=v.get)
-            print("%-8d %-12s %8d %8d %8d %6s"
-                  % (pen, g, v["up"], v["down"], v["chunk"], best))
+            print("%-8d %-12s %8d %8d %8d %6d %6s"
+                  % (pen, g, v["up"], v["down"], v["chunk"], v.get("lpt", -1), best))
     wins = {}
     for (pen, g), v in rows.items():
         wins.setdefault(min(v, key=v.get), 0)

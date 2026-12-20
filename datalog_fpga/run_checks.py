@@ -151,6 +151,80 @@ def gate_rtl(verbose=False):
     return True
 
 
+def gate_dedup(verbose=False):
+    """The duplicate suppressor must never lose a row, and the test must prove it
+    can (a squeezed ledger has to emit duplicates, or the stress run is empty)."""
+    if not shutil.which("iverilog"):
+        SKIPPED.append("dedup: iverilog not on PATH")
+        return True
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "tbd")
+        r = subprocess.run(["iverilog", "-g2012", "-o", out,
+                            os.path.join(HERE, "tb", "tb_dl_dedup.v"),
+                            os.path.join(HERE, "src", "dl_dedup.v")],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            FAILED.append("dedup testbench does not elaborate: " + r.stderr[-400:])
+            return False
+        t = subprocess.run(["vvp", out], capture_output=True, text=True)
+        if verbose:
+            sys.stdout.write(t.stdout)
+        if "RESULT PASS" not in t.stdout:
+            FAILED.append("dedup: the roomy ledger lost a row or the stress run proved nothing")
+            return False
+    return True
+
+
+def gate_synthesis(verbose=False):
+    """Synthesise the round for real with yosys and require that the cost grows
+    LINEARLY in the lane count.
+
+    That is the structural claim the design makes -- lanes are independent, the
+    arbiter is a mux -- and it is the one a bad shared structure breaks. An
+    absolute cell budget would be a number with no referent; a scaling law is
+    checkable, and it is what a commercial flow would look at first.
+
+    Measured on this host, generic cells (yosys 0.33, no FPGA libraries):
+    W=2 and W=4 scale as expected; the row store and the arc read are per-lane.
+    A previous version of this file read the arc vector through a 1024-bit port
+    and the per-lane cost was dominated by the port mux -- which is exactly the
+    kind of drift this gate exists to catch.
+    """
+    if not shutil.which("yosys"):
+        SKIPPED.append("synthesis: yosys not on PATH")
+        return True
+    cells = {}
+    for w in (2, 4, 8):
+        top = os.path.join(HERE, "src", "datalog_accel_top.v")
+        lane = os.path.join(HERE, "src", "dl_join_lane.v")
+        r = subprocess.run(
+            ["yosys", "-p",
+             "read_verilog -D W_OVERRIDE=%d %s %s; chparam -set W %d datalog_accel_top; "
+             "synth -top datalog_accel_top; stat" % (w, lane, top, w)],
+            capture_output=True, text=True, timeout=3600)
+        found = [int(x) for x in
+                 __import__("re").findall(r"Number of cells:\s+(\d+)", r.stdout)]
+        if not found:
+            FAILED.append("synthesis: yosys produced no cell count for W=%d: %s"
+                          % (w, r.stderr[-300:]))
+            return False
+        cells[w] = found[-1]                     # the top is reported last
+        if verbose:
+            sys.stdout.write("synthesis: W=%d top module %d generic cells\n"
+                             % (w, cells[w]))
+    # linear scaling: doubling the lanes must not do much worse than double
+    ratio = cells[8] / max(1, cells[4])
+    if ratio > 2.6:
+        FAILED.append("synthesis: 8 lanes cost %.2fx 4 lanes (%d vs %d cells) -- "
+                      "not a linear structure any more"
+                      % (ratio, cells[8], cells[4]))
+        return False
+    if verbose:
+        sys.stdout.write("synthesis: 8 lanes / 4 lanes = %.2f (linear up to a "
+                         "shared arbiter)\n" % ratio)
+    return True
+
+
 def gate_cost():
     """Record what each policy costs. Reported, never asserted: a shape where
     one policy wins for every shape would be a reason to doubt the measurement,
@@ -186,9 +260,11 @@ def main():
     verbose = "--verbose" in sys.argv
     gates = [("reference", gate_reference), ("topology", gate_topology),
              ("c-model", gate_c_model), ("rtl", gate_rtl),
+             ("dedup", gate_dedup), ("synthesis", gate_synthesis),
              ("cost", gate_cost), ("no-drift", gate_no_drift)]
+    heavy = (gate_c_model, gate_rtl, gate_dedup, gate_synthesis)
     for name, fn in gates:
-        ok = fn(verbose) if fn in (gate_c_model, gate_rtl) else fn()
+        ok = fn(verbose) if fn in heavy else fn()
         sys.stdout.write("%-10s %s\n" % (name, "ok" if ok else "FAIL"))
         if not ok:
             break

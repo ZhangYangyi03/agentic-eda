@@ -31,7 +31,7 @@ module tb_dl_round;
     reg [ROWS-1:0]    row_valid;
     reg [ROWS*CW-1:0] dx, dy;
     reg [(N+1)*AW-1:0] off;
-    reg [1023:0]      dst;
+    reg [(64*CW)-1:0] dst;
 
     wire out_valid, done;
     wire [2*CW-1:0] out_row;

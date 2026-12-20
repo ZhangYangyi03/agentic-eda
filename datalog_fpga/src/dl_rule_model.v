@@ -18,7 +18,7 @@ module dl_rule_model #(
     input  wire [ROWS*CW-1:0]  dx,
     input  wire [ROWS*CW-1:0]  dy,
     input  wire [(N+1)*AW-1:0] off,
-    input  wire [1023:0]       dst,
+    input  wire [(MAXA*CW)-1:0] dst,   // 64 words x CW
     output reg  [(ROWS*MAXA*2*CW)-1:0] cand_row,
     output reg  [15:0]         cand_count
 );

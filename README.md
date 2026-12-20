@@ -341,34 +341,43 @@ MIT.
 
 ## An accelerator for the recursive part: `datalog_fpga/`
 
-The same verifier-first habit, pointed at a different workload. Recursive Datalog
-(`path(x,y) :- path(x,z), arc(z,y)`, to a fixpoint) is a join repeated until it
-stops growing, and the join is the easy half. The half that decides the speed is
-the partition: which SRAM bank of the relation goes to which worker lane, because
-that fixes both the load balance and how much of a lane's work touches data it
-does not own.
+The same verifier-first habit, pointed at a different workload and built after
+reading the published ones. Recursive Datalog (`path(x,y) :- path(x,z),
+arc(z,y)`, to a fixpoint) is a join repeated until it stops growing, and the join
+is the easy half. Two things decide the speed, and both were taken from the
+literature rather than guessed:
 
-[datalog_fpga/](datalog_fpga/) carries that all the way down and stops where it
-runs out of evidence:
+- the partition -- which SRAM bank of the relation goes to which worker lane.
+  GraphScale (HPCA 2021) is the argument that this is the whole performance
+  story. Four policies here, one of them an offline LPT schedule loaded as a
+  map, because a data-dependent schedule is not expressible as a function of the
+  row index.
+- on-chip duplicate suppression. Graphicionado (MICRO 2016) and HitGraph (FPGA
+  2017) put a Bloom filter plus an exact ledger in front of the output stream,
+  because a parallel join emits the same candidate once per neighbour that
+  discovered it. `src/dl_dedup.v` is that, with the eviction count as an output.
 
-    datalog.py             semi-naive reference engine -- the oracle
-    gen_topology.py        program -> column widths, banks, three bank->lane maps
-    datalog_accel.c        software model: same fixpoint, same partition, and it
-                           COUNTS the cycles each policy costs
-    src/*.v                one worker lane, W lanes + arbiter, a pure Verilog
-                           round model to check them against
-    that testbench         three policies vs the model, 0 duplicates, plus a
-                           mutant that silences a policy and must FAIL
+Measured on this host, eight gates in `python datalog_fpga/run_checks.py`:
 
-Measured on this host: the model's closure equals the naive O(n^3) closure on all
-five graphs for all three policies; the RTL stream equals the Verilog model
-exactly; and the cost table says the honest thing -- with a free bank switch,
-round-robin wins 4 shapes of 5, and from a 2-cycle switch onward contiguous
-blocks win everywhere, so the right partition is a property of the memory system
-and not of the algorithm. `POL` is a synthesis parameter for exactly that reason.
+    the model's closure == the naive O(n^3) closure, 5 graphs x 4 policies,
+      0 mismatches
+    the RTL candidate stream == a pure Verilog model of the rule, 3 policies,
+      0 duplicate candidates, and a mutant that silences a policy is caught
+    the dedup ledger loses no row (107 distinct in, 107 out, 0 evictions) and
+      the squeezed ledger still loses none while leaking 125 duplicates -- the
+      price, printed rather than hidden
+    yosys, generic cells: W=2 5308, W=4 10360, W=8 20570 -> 8/4 = 1.99, so the
+      structure is linear in lanes; a previous version's 1024-bit arc port
+      inferred a mux tower and this gate is why that is not there any more
+    the cost table says the honest thing: with a free bank switch round-robin
+      wins, from a 2-cycle switch contiguous blocks win, and on the skewed shape
+      the cost-scheduled map still beats round-robin by 31%. The right partition
+      is a property of the memory system, not of the algorithm.
 
 No FPGA synthesis number is claimed: there is no FPGA on this host, and a number
-nobody ran would be the thing this repo is against.
+nobody ran would be the thing this repo is against. The yosys gate reports
+generic cells and a scaling law, which is all a generic synthesiser can honestly
+say.
 
 ## Related work by the same author
 

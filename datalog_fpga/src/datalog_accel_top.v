@@ -27,7 +27,7 @@ module datalog_accel_top #(
     input  wire [ROWS*CW-1:0]  dx,
     input  wire [ROWS*CW-1:0]  dy,
     input  wire [(N+1)*AW-1:0] off,
-    input  wire [1023:0]       dst,
+    input  wire [(64*CW)-1:0]  dst,
     output wire                out_valid,
     output wire [2*CW-1:0]     out_row,
     input  wire                out_ready,

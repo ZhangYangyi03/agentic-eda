@@ -156,6 +156,35 @@ static int load(const char *path) {
     return narc;
 }
 
+/* LPT (Graham 1969) over the round's row costs: longest first, least-loaded
+ * worker first. The cost of a row is 1 + out-degree of its target, the same unit
+ * one_round() charges, so the schedule optimises the thing it is scored on. */
+static int lpt_map[DL_ROWS];
+
+static void build_lpt_map(int W) {
+    long load[NW];
+    int order[DL_ROWS], b, n = 0, k, j;
+    for (b = 0; b < NW; b++) load[b] = 0;
+    /* rows are the arcs; cost comes from the target's out-degree */
+    for (b = 0; b < narc && b < DL_ROWS; b++) order[n++] = b;
+    for (k = 1; k < n; k++) {                      /* insertion sort, descending */
+        int key = order[k], j2 = k - 1;
+        while (j2 >= 0 && (1 + outdeg[arc[order[j2]].y]) < (1 + outdeg[arc[key].y])) {
+            order[j2 + 1] = order[j2]; j2--;
+        }
+        order[j2 + 1] = key;
+    }
+    for (b = n; b < DL_ROWS; b++) order[b] = b, n = b + 1;
+    for (k = 0; k < DL_ROWS; k++) {
+        int row = order[k];
+        int best = 0;
+        long c = 1 + ((row < narc) ? outdeg[arc[row].y] : 0);
+        for (j = 1; j < W; j++) if (load[j] < load[best]) best = j;
+        lpt_map[row] = best;
+        load[best] += c;
+    }
+}
+
 static void naive_closure(char close[MAXN][MAXN]) {
     int i, j, k;
     memset(close, 0, (size_t)MAXN * MAXN);
@@ -170,14 +199,24 @@ static void naive_closure(char close[MAXN][MAXN]) {
 int main(int argc, char **argv) {
     const char *prog = argc > 1 ? argv[1] : "tests/tc.dl";
     static char close[MAXN][MAXN];
-    const char *names[3] = {"up", "down", "chunk"};
-    const int *pol[3] = {dl_bank_worker_up, dl_bank_worker_down,
-                         dl_bank_worker_chunk};
-    int nargs = (int)(sizeof pol / sizeof pol[0]);
+    /* Four policies. `lpt` is the one the published systems actually ship: an
+     * offline schedule computed from the workload (Muri's balanced partitioning,
+     * GraphScale's channel assignment), then loaded as a map -- which is why the
+     * RTL takes the map as a data port and not as a formula. Its honest price is
+     * stated where it is measured: an offline pass, and a scatter that costs bank
+     * switches. */
+    const char *names[4] = {"up", "down", "chunk", "lpt"};
+    static const int *pol[4];
+    int nargs = 4;
+    pol[0] = dl_bank_worker_up;
+    pol[1] = dl_bank_worker_down;
+    pol[2] = dl_bank_worker_chunk;
+    pol[3] = lpt_map;
     int bad = 0, policy, x, y;
 
     if (load(prog) < 0) return 2;
     naive_closure(close);
+    build_lpt_map(DL_WORKERS);
 
     printf("nodes %d arcs %d banks %d workers %d\n",
            nnode, narc, DL_ROWS, DL_WORKERS);
